@@ -1,6 +1,7 @@
-from django.db import models
 from django.contrib.auth.models import User
-from pgvector.django import VectorField
+from django.contrib.postgres.indexes import GinIndex
+from django.db import models
+from pgvector.django import HnswIndex, VectorField
 
 
 class UserProfile(models.Model):
@@ -17,6 +18,12 @@ class Player(models.Model):
     # 8-character Cricsheet ID as the primary key
     player_id = models.CharField(max_length=15, primary_key=True)
     full_name = models.CharField(max_length=100, db_index=True)
+
+    class Meta:
+        indexes = [
+            # Speeds up the ILIKE '%term%' lookups behind /player-search/ (requires pg_trgm).
+            GinIndex(name='player_full_name_trgm_idx', fields=['full_name'], opclasses=['gin_trgm_ops']),
+        ]
 
     def __str__(self):
         return f"{self.player_id} - {self.full_name}"
@@ -101,6 +108,24 @@ class SemanticCache(models.Model):
     response_payload = models.JSONField()
     created_at = models.DateTimeField(auto_now_add=True)
 
+    # Quality signals. A thumbs-down sets is_blocked so the answer is never served again.
+    hit_count = models.PositiveIntegerField(default=0)
+    upvotes = models.PositiveIntegerField(default=0)
+    downvotes = models.PositiveIntegerField(default=0)
+    is_blocked = models.BooleanField(default=False)
+
+    class Meta:
+        indexes = [
+            HnswIndex(
+                name='semcache_embedding_hnsw_idx',
+                fields=['question_embedding'],
+                m=16,
+                ef_construction=64,
+                opclasses=['vector_cosine_ops'],
+            ),
+            models.Index(fields=['created_at'], name='semcache_created_idx'),
+        ]
+
     def __str__(self):
         return self.original_question
 
@@ -122,8 +147,8 @@ class SmartSQLExample(models.Model):
 
 
 class ChatSession(models.Model):
-    # use CharField as the primary key so it perfectly matches the 
-    # Date.now().toString() IDs React frontend is already generating
+    # CharField primary key: the server issues uuid4 hex ids; legacy client-generated
+    # ids (Date.now()) are still accepted as long as they don't collide with another user's.
     id = models.CharField(max_length=50, primary_key=True)
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='chats')
     title = models.CharField(max_length=255)
@@ -132,7 +157,9 @@ class ChatSession(models.Model):
 
     class Meta:
         ordering = ['-updated_at'] # Always put the newest chats at the top of the sidebar
+        indexes = [
+            models.Index(fields=['user', '-updated_at'], name='chat_user_updated_idx'),
+        ]
 
     def __str__(self):
         return f"{self.user.username} - {self.title}"
-

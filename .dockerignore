@@ -1,0 +1,15 @@
+.git
+.github
+.env
+.env.*
+!.env.example
+.venv
+venv
+__pycache__
+*.pyc
+staticfiles
+postgres_data
+jsons
+.pytest_cache
+.ruff_cache
+*.md

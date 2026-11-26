@@ -1,19 +1,14 @@
-import os
-from google import genai
-from google.genai import types
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
+
+from cricket.llm_clients import embed_text
 from cricket.models import SmartSQLExample
 
 class Command(BaseCommand):
     help = "Seeds the pgvector database with production-grade SQL examples for RAG"
 
     def handle(self, *args, **kwargs):
-        client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
-
         examples = [
-            # ==========================================
-            # --- 1. TEAM STATS & ACHIEVEMENTS ---
-            # ==========================================
+            # TEAM STATS & ACHIEVEMENTS
             {
                 "question": "What is the win percentage of Chennai Super Kings? How many matches have they won?",
                 "sql_query": "SELECT team_name, matches_won, matches_played, win_percentage FROM vw_team_stats WHERE team_name ILIKE '%Chennai Super Kings%';"
@@ -35,9 +30,7 @@ class Command(BaseCommand):
                 "sql_query": "SELECT team_name, highest_successful_chase FROM vw_team_stats WHERE team_name ILIKE '%Challengers%';"
             },
 
-            # ==========================================
-            # --- 2. ADVANCED BATTING METRICS ---
-            # ==========================================
+            # ADVANCED BATTING METRICS 
             {
                 "question": "How to get a batter's strike rate, average, or total runs?",
                 "sql_query": "SELECT player_name, total_runs, batting_average, strike_rate FROM vw_batter_stats WHERE player_name ILIKE '%Kohli%';"
@@ -59,9 +52,7 @@ class Command(BaseCommand):
                 "sql_query": "SELECT player_name, centuries, fifties, thirties FROM vw_batter_stats WHERE player_name ILIKE '%Warner%';"
             },
 
-            # ==========================================
-            # --- 3. ADVANCED BOWLING METRICS ---
-            # ==========================================
+            # ADVANCED BOWLING METRICS 
             {
                 "question": "What are Jasprit Bumrah's best bowling figures?",
                 "sql_query": "SELECT player_name, best_bowling_figures FROM vw_bowler_stats WHERE player_name ILIKE '%Bumrah%';"
@@ -83,9 +74,7 @@ class Command(BaseCommand):
                 "sql_query": "SELECT player_name, bowling_economy, bowling_average, bowling_strike_rate FROM vw_bowler_stats WHERE player_name ILIKE '%Rashid%Khan%';"
             },
 
-            # ==========================================
-            # --- 4. MASTER VIEW & AWARDS ---
-            # ==========================================
+            # MASTER VIEW & AWARDS 
             {
                 "question": "Who has the most Man of the Match or Player of the Match awards?",
                 "sql_query": "SELECT player_name, pom_awards FROM vw_player_master ORDER BY pom_awards DESC LIMIT 5;"
@@ -95,9 +84,7 @@ class Command(BaseCommand):
                 "sql_query": "SELECT player_name, total_runs, strike_rate, total_wickets, economy_rate FROM vw_player_master WHERE player_name ILIKE '%Jadeja%';"
             },
 
-            # ==========================================
-            # --- 5. REQUIRED RAW TABLE JOINS (THE EXCEPTIONS) ---
-            # ==========================================
+            # REQUIRED RAW TABLE JOINS (THE EXCEPTIONS)
             {
                 "question": "Who are the best wicketkeepers? Who has the most dismissals as a keeper?",
                 "sql_query": "SELECT fielder_name, SUM(CASE WHEN dismissal_kind IN ('caught', 'stumped') THEN 1 ELSE 0 END) AS total_dismissals FROM vw_delivery_analytics WHERE fielder_name IS NOT NULL GROUP BY fielder_name ORDER BY total_dismissals DESC LIMIT 5;"
@@ -110,9 +97,7 @@ class Command(BaseCommand):
                 "question": "What is the head-to-head record between two teams? (e.g., MI vs CSK)",
                 "sql_query": "SELECT match_winner, COUNT(*) as wins FROM vw_match_summary WHERE ((team_a ILIKE '%Mumbai Indians%' AND team_b ILIKE '%Chennai Super Kings%') OR (team_a ILIKE '%Chennai Super Kings%' AND team_b ILIKE '%Mumbai Indians%')) AND match_winner IS NOT NULL GROUP BY match_winner;"
             },
-            # ==========================================
-            # --- 6. MATCH CONTEXT & RECORD DETAILS ---
-            # ==========================================
+            # MATCH CONTEXT & RECORD DETAILS 
             {
                 "question": "What is the highest score for a batsman and against which team did they score it?",
                 "sql_query": "WITH MatchScores AS (SELECT match_id, batter_name, bowling_team, SUM(batter_runs) AS match_runs FROM vw_delivery_analytics WHERE batter_name ILIKE '%Gaikwad%' GROUP BY match_id, batter_name, bowling_team) SELECT batter_name, match_runs AS highest_score, bowling_team AS opponent FROM MatchScores ORDER BY highest_score DESC LIMIT 1;"
@@ -121,40 +106,41 @@ class Command(BaseCommand):
                 "question": "What is the best bowling figure for a bowler and against which team did they take it?",
                 "sql_query": "WITH MatchBowling AS (SELECT match_id, bowler_name, batting_team AS opponent, SUM(is_bowler_wicket) AS wickets, SUM(total_runs) AS runs FROM vw_delivery_analytics WHERE bowler_name ILIKE '%Bumrah%' GROUP BY match_id, bowler_name, batting_team) SELECT bowler_name, CONCAT(wickets, '/', runs) AS best_figure, opponent FROM MatchBowling ORDER BY wickets DESC, runs ASC LIMIT 1;"
             },
-            # ==========================================
-            # --- GENERAL PLAYER STATS (CATCH-ALL) ---
-            # ==========================================
+            # GENERAL PLAYER STATS (CATCH-ALL)
             {
                 "question": "What are the stats for Bhuvneshwar Kumar? / Give me player stats.",
                 "sql_query": "SELECT * FROM vw_player_master WHERE player_name ILIKE '%B%Kumar%';"
             },
         ]
 
-        self.stdout.write("Wiping old examples...")
-        SmartSQLExample.objects.all().delete()
-
-        self.stdout.write(f"Generating vectors and seeding {len(examples)} examples...")
-
+        # Upsert (instead of wiping first) so the agent never sees an empty RAG table mid-seed,
+        # and unchanged questions don't cost another embedding call.
+        self.stdout.write(f"Seeding {len(examples)} examples...")
+        failed = 0
         for ex in examples:
             try:
-                # Generate Embedding using Gemini
-                response = client.models.embed_content(
-                    model="gemini-embedding-001",
-                    contents=ex['question'],
-                    config=types.EmbedContentConfig(output_dimensionality=768)
+                existing = SmartSQLExample.objects.filter(question=ex["question"]).first()
+                if existing and existing.embedding is not None:
+                    if existing.sql_query != ex["sql_query"]:
+                        existing.sql_query = ex["sql_query"]
+                        existing.save(update_fields=["sql_query"])
+                        self.stdout.write(f"Updated SQL: {ex['question']}")
+                    continue
+                vector = embed_text(ex["question"])
+                SmartSQLExample.objects.update_or_create(
+                    question=ex["question"],
+                    defaults={"sql_query": ex["sql_query"], "embedding": vector},
                 )
-                
-                vector_values = response.embeddings[0].values
-                
-                # Save to pgvector model
-                SmartSQLExample.objects.create(
-                    question=ex['question'],
-                    sql_query=ex['sql_query'],
-                    embedding=vector_values
-                )
-                self.stdout.write(self.style.SUCCESS(f"✔ Saved: {ex['question']}"))
-                
-            except Exception as e:
-                self.stdout.write(self.style.ERROR(f"✖ Failed on {ex['question']}: {str(e)}"))
+                self.stdout.write(self.style.SUCCESS(f"Saved: {ex['question']}"))
+            except Exception as exc:
+                failed += 1
+                self.stdout.write(self.style.ERROR(f"Failed on {ex['question']}: {exc}"))
 
-        self.stdout.write(self.style.SUCCESS("\n🚀 RAG memory seeded successfully! Cricmind is now smarter."))
+        stale = SmartSQLExample.objects.exclude(question__in=[ex["question"] for ex in examples])
+        removed, _ = stale.delete()
+        if removed:
+            self.stdout.write(f"Removed {removed} examples no longer in the list.")
+
+        if failed:
+            raise CommandError(f"{failed} example(s) failed to seed.")
+        self.stdout.write(self.style.SUCCESS("RAG memory seeded."))

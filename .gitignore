@@ -18,9 +18,9 @@ venv/
 ENV/
 env.bak
 .env.prod
+!.env.example
 
 # Docker
-.dockerignore
 # (Optional: ignore data folders if you mount DB volumes locally)
 postgres_data/
 mysql_data/
@@ -51,3 +51,5 @@ desktop.ini
 .idea/
 *.swp
 *.swo
+
+.ruff_cache/
