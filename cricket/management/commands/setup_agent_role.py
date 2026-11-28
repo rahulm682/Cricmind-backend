@@ -8,6 +8,9 @@ Then set AGENT_DATABASE_URL to the same host/database with that role and passwor
 Run it again after any migration that recreates the vw_* views (DROP ... CASCADE removes grants).
 The Docker entrypoint does this automatically when AGENT_DB_PASSWORD is set.
 Use --print-sql if your database user is not allowed to create roles.
+
+Note: do not add NOSUPERUSER/NOCREATEDB/NOCREATEROLE to the ALTER ROLE statement. PostgreSQL rejects those
+keywords from non-superusers even when they would change nothing (managed databases like Render).
 """
 import os
 import re
@@ -47,9 +50,9 @@ class Command(BaseCommand):
             cursor.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", [role])
             exists = cursor.fetchone() is not None
             statements = [
-                f"ALTER ROLE {role} WITH LOGIN PASSWORD {quoted_pw} NOSUPERUSER NOCREATEDB NOCREATEROLE CONNECTION LIMIT 10"
+                f"ALTER ROLE {role} WITH LOGIN PASSWORD {quoted_pw} CONNECTION LIMIT 10"
                 if exists else
-                f"CREATE ROLE {role} WITH LOGIN PASSWORD {quoted_pw} NOSUPERUSER NOCREATEDB NOCREATEROLE CONNECTION LIMIT 10",
+                f"CREATE ROLE {role} WITH LOGIN PASSWORD {quoted_pw} CONNECTION LIMIT 10",
                 f"ALTER ROLE {role} SET default_transaction_read_only = on",
                 f"ALTER ROLE {role} SET statement_timeout = '15s'",
                 f"GRANT CONNECT ON DATABASE {quoted_db} TO {role}",
