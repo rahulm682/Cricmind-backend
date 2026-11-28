@@ -3,7 +3,7 @@ from .models import Player, Match, InningMetadata, Delivery, Powerplay, Semantic
 
 @admin.register(Player)
 class PlayerAdmin(admin.ModelAdmin):
-    lsit_diaplay = ('player_id', 'full_name')
+    list_display = ('player_id', 'full_name')
     search_fields = ('player_id', 'full_name')
 
 
@@ -37,10 +37,24 @@ class PowerplayAdmin(admin.ModelAdmin):
 
 @admin.register(SmartSQLExample)
 class SmartSQLExampleAdmin(admin.ModelAdmin):
-    list_display = ('question', 'sql_query')
-    list_filter = ('question', 'sql_query')
+    list_display = ('question', 'short_sql', 'created_at')
+    search_fields = ('question', 'sql_query')
+    exclude = ('embedding',)
+
+    @admin.display(description='SQL')
+    def short_sql(self, obj):
+        return obj.sql_query[:80]
 
 
 @admin.register(SemanticCache)
 class SemanticCacheAdmin(admin.ModelAdmin):
-    list_display = ('original_question', 'response_payload')
+    list_display = ('original_question', 'created_at', 'hit_count', 'upvotes', 'downvotes', 'is_blocked')
+    list_filter = ('is_blocked', 'created_at')
+    search_fields = ('original_question',)
+    exclude = ('question_embedding',)
+    readonly_fields = ('response_payload', 'created_at', 'hit_count', 'upvotes', 'downvotes')
+    actions = ['block_selected']
+
+    @admin.action(description='Block selected answers (stop serving them)')
+    def block_selected(self, request, queryset):
+        queryset.update(is_blocked=True)

@@ -1,29 +1,28 @@
 import logging
+from datetime import timedelta
+
+from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.utils import timezone
-from datetime import timedelta
-from cricket.models import SemanticCache 
+
+from cricket.models import SemanticCache
 
 logger = logging.getLogger(__name__)
 
+
 class Command(BaseCommand):
-    help = 'Deletes Semantic Cache records older than 7 days to save vector database space.'
+    help = "Deletes Semantic Cache records older than N days (default: SEMANTIC_CACHE_TTL_DAYS). Schedule it daily."
 
-    def handle(self, *args, **kwargs):
-        self.stdout.write("Starting Semantic Cache cleanup...")
-        
-        cutoff_date = timezone.now() - timedelta(days=2)
-        
-        try:
-            deleted_count, _ = SemanticCache.objects.filter(created_at__lt=cutoff_date).delete()
-            
-            success_msg = f'Successfully deleted {deleted_count} old cache records.'
-            
-            self.stdout.write(self.style.SUCCESS(success_msg))
-            logger.info(success_msg)
-            
-        except Exception as e:
-            error_msg = f'Error during cache cleanup: {str(e)}'
-            self.stdout.write(self.style.ERROR(error_msg))
-            logger.error(error_msg)
+    def add_arguments(self, parser):
+        parser.add_argument("--days", type=int, default=settings.SEMANTIC_CACHE_TTL_DAYS)
+        parser.add_argument("--include-upvoted", action="store_true", help="Also delete entries users upvoted")
 
+    def handle(self, *args, **options):
+        cutoff = timezone.now() - timedelta(days=options["days"])
+        queryset = SemanticCache.objects.filter(created_at__lt=cutoff)
+        if not options["include_upvoted"]:
+            queryset = queryset.filter(upvotes=0)
+        deleted, _ = queryset.delete()
+        message = f"Deleted {deleted} semantic cache records older than {options['days']} days."
+        self.stdout.write(self.style.SUCCESS(message))
+        logger.info(message)

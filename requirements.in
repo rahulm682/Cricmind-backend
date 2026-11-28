@@ -1,0 +1,25 @@
+# Direct dependencies only. requirements.txt is the pinned lock generated from this file:
+#   pip install pip-tools && pip-compile requirements.in -o requirements.txt
+Django>=5.2.8,<5.3
+djangorestframework>=3.16,<4
+djangorestframework-simplejwt>=5.5.1,<6
+django-cors-headers>=4.7,<5
+drf-spectacular>=0.28,<1
+dj-database-url
+python-dotenv
+whitenoise
+gunicorn
+psycopg2-binary
+pgvector
+redis
+requests
+sentry-sdk>=2.20,<3
+# AI stack
+google-genai
+groq
+langchain-classic
+langchain-community
+langchain-core
+langchain-groq
+SQLAlchemy
+wikipedia
